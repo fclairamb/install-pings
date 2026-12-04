@@ -1,0 +1,87 @@
+---
+model: sonnet
+effort: medium
+pr: batch
+automerge: false
+---
+
+# Receive and store pings: `POST /v1/{project}/pings`
+
+## Problem
+
+Self-hosted installs of a product (first one: SolidPing) will send one anonymous JSON ping a day. Nothing receives them yet. The receiver must work for several products and must not need a release when a product adds a field to its payload.
+
+## Decisions
+
+- One Go binary, `install-pings`, module `github.com/fclairamb/install-pings`. Standard library router (`net/http` with `POST /v1/{project}/pings` patterns), `log/slog`, `database/sql`.
+- Storage is SQLite through `modernc.org/sqlite` (no cgo). One file, one replica.
+- The server validates an envelope and stores the body as sent. It never reads another field.
+- The raw IP is never stored and never logged. Payloads are never logged.
+
+## Proposal
+
+1. **Layout**: `main.go` (wiring and graceful shutdown on SIGTERM), `internal/config`, `internal/store`, `internal/api`.
+
+2. **Configuration**, environment only:
+
+   | Variable | Default | Meaning |
+   |---|---|---|
+   | `PINGS_LISTEN` | `:8080` | Listen address |
+   | `PINGS_DB_PATH` | `./install-pings.db` | SQLite file |
+   | `PINGS_PROJECTS` | required | Comma-separated allowlist, e.g. `solidping`. Each name matches `^[a-z][a-z0-9-]{0,31}$` |
+   | `PINGS_IP_SECRET` | required, 32 characters minimum | Key of the IP hash |
+   | `PINGS_TRUSTED_PROXIES` | empty | CIDRs whose `X-Forwarded-For` is trusted |
+
+   A missing or invalid required variable stops the process at startup with a message naming the variable.
+
+3. **Schema**, created at startup when absent:
+
+   ```sql
+   CREATE TABLE IF NOT EXISTS pings (
+     project     TEXT NOT NULL,
+     install_uid TEXT NOT NULL,
+     day         TEXT NOT NULL,   -- UTC day of reception, YYYY-MM-DD
+     received_at TEXT NOT NULL,   -- RFC 3339, UTC
+     ip_hash     TEXT NOT NULL,
+     payload     TEXT NOT NULL,   -- the body, compacted
+     PRIMARY KEY (project, install_uid, day)
+   );
+   CREATE INDEX IF NOT EXISTS pings_ip ON pings (project, day, ip_hash);
+   ```
+
+   A second ping from the same install on the same day replaces the row (`ON CONFLICT ... DO UPDATE`). Open the database in WAL mode with a busy timeout.
+
+4. **`POST /v1/{project}/pings`**, public, answers `204` with no body. Checks, in this order:
+   - `project` not in the allowlist: `404 NOT_FOUND`.
+   - More than 30 requests in the current minute from this IP hash (in-memory fixed window, entries dropped when their minute ends): `429 RATE_LIMITED`.
+   - Body over 16 KiB (`http.MaxBytesReader`): `413 VALIDATION_ERROR`.
+   - Body is not a JSON object, `schema` is not an integer of 1 or more, or `installUid` is not a UUID: `400 VALIDATION_ERROR`, `detail` names the field.
+   - More than 200 leaf values, or nesting deeper than 6: `400 VALIDATION_ERROR`.
+   - This IP hash already sent 20 distinct `install_uid` for this project today, and this one is new: `429 RATE_LIMITED`.
+
+5. **Client IP**: the connection's remote address. When it falls in `PINGS_TRUSTED_PROXIES`, the right-most `X-Forwarded-For` entry that is not itself a trusted proxy.
+
+6. **IP hash**: `hex(HMAC-SHA256(PINGS_IP_SECRET, day + "|" + ip))`, `day` being the UTC day. The salt changes every day, so a hash cannot link an install across days.
+
+7. **`GET /healthz`**: `200` when the database answers `SELECT 1`, else `503`.
+
+8. **Errors** use the shape `{ "title", "code", "detail" }`.
+
+9. **Access log**: method, path pattern, project, status, duration. No IP, no install UID, no payload.
+
+10. **CI**: `.github/workflows/ci.yml` runs `golangci-lint run ./...` and `go test -race ./...` on pull requests and on `main`. Add a `.golangci.yml` and a `Makefile` with `build`, `test`, `lint`, `run`.
+
+11. **README**: replace the "Status" line, document the variables above.
+
+## Tests
+
+- `internal/api/pings_test.go`, against a temporary SQLite file:
+  - a valid ping answers 204 and the row holds the body, the day and a hash;
+  - a second ping the same day replaces the row, a ping the next day adds one (inject the clock);
+  - unknown project answers 404 and writes nothing;
+  - each validation failure (not JSON, array body, missing `schema`, `schema: 0`, bad UUID, 17 KiB body, 201 leaves, depth 7) answers its status and writes nothing;
+  - the 21st distinct install from one IP in a day answers 429, an already-known install from that IP still answers 204;
+  - the 31st request in a minute answers 429, and the next minute answers 204.
+- `internal/api/clientip_test.go`: `X-Forwarded-For` is ignored from an untrusted peer and used from a trusted one, including a chain of two trusted proxies.
+- `internal/api/iphash_test.go`: same IP and day give the same hash, another day gives another hash, and the raw IP appears neither in the stored row nor in the captured log output.
+- `internal/config/config_test.go`: missing `PINGS_PROJECTS`, short `PINGS_IP_SECRET`, invalid project name and invalid CIDR each fail with the variable's name.

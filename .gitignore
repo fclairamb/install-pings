@@ -1,0 +1,6 @@
+/install-pings
+*.db
+*.db-shm
+*.db-wal
+*.priv*
+.env
