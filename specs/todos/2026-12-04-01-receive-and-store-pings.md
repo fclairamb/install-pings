@@ -15,7 +15,8 @@ Self-hosted installs of a product (first one: SolidPing) will send one anonymous
 
 - One Go binary, `install-pings`, module `github.com/fclairamb/install-pings`. Standard library router (`net/http` with `POST /v1/{project}/pings` patterns), `log/slog`, `database/sql`.
 - Storage is SQLite through `modernc.org/sqlite` (no cgo). One file, one replica.
-- The server validates an envelope and stores the body as sent. It never reads another field.
+- The server validates an envelope (`schema`, `installUid`, `date`) and stores the body as sent. It never reads another field.
+- A row's `day` is the UTC day of the report's `date` (when the install built it), not the day the server received it. `received_at` is the server's clock.
 - The raw IP is never stored and never logged. Payloads are never logged.
 
 ## Proposal
@@ -40,8 +41,8 @@ Self-hosted installs of a product (first one: SolidPing) will send one anonymous
    CREATE TABLE IF NOT EXISTS pings (
      project     TEXT NOT NULL,
      install_uid TEXT NOT NULL,
-     day         TEXT NOT NULL,   -- UTC day of reception, YYYY-MM-DD
-     received_at TEXT NOT NULL,   -- RFC 3339, UTC
+     day         TEXT NOT NULL,   -- UTC day of the report's date, YYYY-MM-DD
+     received_at TEXT NOT NULL,   -- server clock at reception, RFC 3339, UTC
      ip_hash     TEXT NOT NULL,
      payload     TEXT NOT NULL,   -- the body, compacted
      PRIMARY KEY (project, install_uid, day)
@@ -49,19 +50,20 @@ Self-hosted installs of a product (first one: SolidPing) will send one anonymous
    CREATE INDEX IF NOT EXISTS pings_ip ON pings (project, day, ip_hash);
    ```
 
-   A second ping from the same install on the same day replaces the row (`ON CONFLICT ... DO UPDATE`). Open the database in WAL mode with a busy timeout.
+   A second ping from the same install for the same `day` replaces the row (`ON CONFLICT ... DO UPDATE`). Open the database in WAL mode with a busy timeout.
 
 4. **`POST /v1/{project}/pings`**, public, answers `204` with no body. Checks, in this order:
    - `project` not in the allowlist: `404 NOT_FOUND`.
-   - More than 30 requests in the current minute from this IP hash (in-memory fixed window, entries dropped when their minute ends): `429 RATE_LIMITED`.
+   - More than 30 requests in the current minute from this IP (in-memory fixed window keyed on the IP hash of the current UTC day, entries dropped when their minute ends): `429 RATE_LIMITED`.
    - Body over 16 KiB (`http.MaxBytesReader`): `413 VALIDATION_ERROR`.
-   - Body is not a JSON object, `schema` is not an integer of 1 or more, or `installUid` is not a UUID: `400 VALIDATION_ERROR`, `detail` names the field.
+   - Body is not a JSON object, `schema` is not an integer of 1 or more, `installUid` is not a UUID, or `date` is not an RFC 3339 timestamp: `400 VALIDATION_ERROR`, `detail` names the field.
+   - The UTC day of `date` is after the current UTC day, or more than 2 days before it: `400 VALIDATION_ERROR`, `detail` says which. So on 2026-12-04, the accepted days are 12-02, 12-03 and 12-04.
    - More than 200 leaf values, or nesting deeper than 6: `400 VALIDATION_ERROR`.
-   - This IP hash already sent 20 distinct `install_uid` for this project today, and this one is new: `429 RATE_LIMITED`.
+   - This IP hash already sent 20 distinct `install_uid` for this project and this `day`, and this one is new: `429 RATE_LIMITED`.
 
 5. **Client IP**: the connection's remote address. When it falls in `PINGS_TRUSTED_PROXIES`, the right-most `X-Forwarded-For` entry that is not itself a trusted proxy.
 
-6. **IP hash**: `hex(HMAC-SHA256(PINGS_IP_SECRET, day + "|" + ip))`, `day` being the UTC day. The salt changes every day, so a hash cannot link an install across days.
+6. **IP hash**: `hex(HMAC-SHA256(PINGS_IP_SECRET, day + "|" + ip))`, `day` being the row's `day`. Two rows of the same `day` from the same IP share a hash, which is what the 20-install limit counts. The salt changes with the day, so a hash cannot link an install across days.
 
 7. **`GET /healthz`**: `200` when the database answers `SELECT 1`, else `503`.
 
@@ -76,11 +78,13 @@ Self-hosted installs of a product (first one: SolidPing) will send one anonymous
 ## Tests
 
 - `internal/api/pings_test.go`, against a temporary SQLite file:
-  - a valid ping answers 204 and the row holds the body, the day and a hash;
-  - a second ping the same day replaces the row, a ping the next day adds one (inject the clock);
+  - a valid ping answers 204 and the row holds the body, the day of its `date`, a `received_at` from the server clock and a hash;
+  - a ping dated 2 days ago answers 204 and is stored under that day, with today's `received_at`;
+  - a ping dated 3 days ago, a ping dated tomorrow, a missing `date` and a malformed `date` each answer 400 and write nothing;
+  - a second ping with the same day in its `date` replaces the row, a ping dated the next day adds one (inject the clock);
   - unknown project answers 404 and writes nothing;
   - each validation failure (not JSON, array body, missing `schema`, `schema: 0`, bad UUID, 17 KiB body, 201 leaves, depth 7) answers its status and writes nothing;
-  - the 21st distinct install from one IP in a day answers 429, an already-known install from that IP still answers 204;
+  - the 21st distinct install from one IP for one `day` answers 429, the same install dated the day before answers 204, an already-known install from that IP still answers 204;
   - the 31st request in a minute answers 429, and the next minute answers 204.
 - `internal/api/clientip_test.go`: `X-Forwarded-For` is ignored from an untrusted peer and used from a trusted one, including a chain of two trusted proxies.
 - `internal/api/iphash_test.go`: same IP and day give the same hash, another day gives another hash, and the raw IP appears neither in the stored row nor in the captured log output.

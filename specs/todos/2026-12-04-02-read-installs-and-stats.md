@@ -21,7 +21,7 @@ Pings are stored (spec `2026-12-04-01`) and nothing reads them. Two views are ne
 
 1. **Authentication**: `PINGS_ADMIN_TOKEN` (environment). Every `GET /v1/...` endpoint requires `Authorization: Bearer <token>`, compared with `subtle.ConstantTimeCompare`. Wrong or missing token: `401 UNAUTHORIZED`. When the variable is unset, these endpoints answer `404 NOT_FOUND` (the read API is off). A token under 32 characters stops the process at startup.
 
-2. **Common rules**: an unknown project answers `404 NOT_FOUND`. `activeWithin` is a Go duration (`72h` by default, `8760h` at most). An install is active when its latest ping was received within that window. Invalid parameters answer `400 VALIDATION_ERROR`.
+2. **Common rules**: an unknown project answers `404 NOT_FOUND`. `activeWithin` is a Go duration (`72h` by default, `8760h` at most). The latest ping of an install is its row with the highest `day`. An install is active when that row's `received_at` is within the window. Invalid parameters answer `400 VALIDATION_ERROR`.
 
 3. **`GET /v1/{project}/installs?activeWithin=72h&limit=100`**: the latest ping of each active install, most recent first. `limit` is 100 by default, 1000 at most.
 
@@ -72,7 +72,7 @@ Pings are stored (spec `2026-12-04-01`) and nothing reads them. Two views are ne
 
    The receiver does not know the names `version`, `context` or `metrics`: they are the products' convention, and the rules above apply to any shape.
 
-6. **`GET /v1/{project}/stats/daily?days=90`**: the number of installs seen per UTC day, oldest first, days without a ping included with 0. `days` is 90 by default, 730 at most.
+6. **`GET /v1/{project}/stats/daily?days=90`**: the number of installs per `day` (the UTC day of the report's `date`), oldest first, days without a ping included with 0. `days` is 90 by default, 730 at most.
 
    ```json
    { "data": [ { "day": "2026-12-03", "installs": 41 }, { "day": "2026-12-04", "installs": 42 } ] }
