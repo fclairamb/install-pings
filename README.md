@@ -47,9 +47,12 @@ whatever fields the installs sent.
   "schema": 1,
   "installUid": "8c1f0e0e-5d0b-4e55-9c0a-2f6f1f0c7a11",
   "sentAt": "2026-12-04T10:00:00Z",
-  "core": { "version": "0.65.0" },
-  "counts": { "users": 3, "checksByType": { "http": 10, "tcp": 4 } }
+  "version": "0.65.0",
+  "context": { "os": "linux", "dbType": "sqlite" },
+  "metrics": { "users": 3, "checksByType": { "http": 10, "tcp": 4 } }
 }
 ```
 
 `schema` and `installUid` are required. Everything else belongs to the project.
+The convention is `version` at the root, `context` for what describes the install
+and `metrics` for what it uses.
