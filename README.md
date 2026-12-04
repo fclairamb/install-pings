@@ -26,7 +26,7 @@ The IP address is never stored and never logged. The hash changes every day, so
 it cannot link an install from one day to the next. It only serves to rate limit.
 
 The server does not know the fields of a payload. It checks an envelope
-(`schema`, `installUid`, `date`) and stores the rest. Statistics are computed from
+(`schemaVersion`, `installUid`, `date`) and stores the rest. Statistics are computed from
 whatever fields the installs sent.
 
 ## API
@@ -44,7 +44,7 @@ whatever fields the installs sent.
 
 ```json
 {
-  "schema": 1,
+  "schemaVersion": 1,
   "installUid": "8c1f0e0e-5d0b-4e55-9c0a-2f6f1f0c7a11",
   "date": "2026-12-04T10:00:00Z",
   "version": "0.65.0",
@@ -53,6 +53,6 @@ whatever fields the installs sent.
 }
 ```
 
-`schema`, `installUid` and `date` are required. Everything else belongs to the project.
+`schemaVersion`, `installUid` and `date` are required. Everything else belongs to the project.
 The convention is `version` at the root, `context` for what describes the install
 and `metrics` for what it uses.

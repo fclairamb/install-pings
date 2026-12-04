@@ -15,7 +15,7 @@ Self-hosted installs of a product (first one: SolidPing) will send one anonymous
 
 - One Go binary, `install-pings`, module `github.com/fclairamb/install-pings`. Standard library router (`net/http` with `POST /v1/{project}/pings` patterns), `log/slog`, `database/sql`.
 - Storage is SQLite through `modernc.org/sqlite` (no cgo). One file, one replica.
-- The server validates an envelope (`schema`, `installUid`, `date`) and stores the body as sent. It never reads another field.
+- The server validates an envelope (`schemaVersion`, `installUid`, `date`) and stores the body as sent. It never reads another field.
 - A row's `day` is the UTC day of the report's `date` (when the install built it), not the day the server received it. `received_at` is the server's clock.
 - The raw IP is never stored and never logged. Payloads are never logged.
 
@@ -56,7 +56,7 @@ Self-hosted installs of a product (first one: SolidPing) will send one anonymous
    - `project` not in the allowlist: `404 NOT_FOUND`.
    - More than 30 requests in the current minute from this IP (in-memory fixed window keyed on the IP hash of the current UTC day, entries dropped when their minute ends): `429 RATE_LIMITED`.
    - Body over 16 KiB (`http.MaxBytesReader`): `413 VALIDATION_ERROR`.
-   - Body is not a JSON object, `schema` is not an integer of 1 or more, `installUid` is not a UUID, or `date` is not an RFC 3339 timestamp: `400 VALIDATION_ERROR`, `detail` names the field.
+   - Body is not a JSON object, `schemaVersion` is not an integer of 1 or more, `installUid` is not a UUID, or `date` is not an RFC 3339 timestamp: `400 VALIDATION_ERROR`, `detail` names the field.
    - The UTC day of `date` is after the current UTC day, or more than 2 days before it: `400 VALIDATION_ERROR`, `detail` says which. So on 2026-12-04, the accepted days are 12-02, 12-03 and 12-04.
    - More than 200 leaf values, or nesting deeper than 6: `400 VALIDATION_ERROR`.
    - This IP hash already sent 20 distinct `install_uid` for this project and this `day`, and this one is new: `429 RATE_LIMITED`.
@@ -83,7 +83,7 @@ Self-hosted installs of a product (first one: SolidPing) will send one anonymous
   - a ping dated 3 days ago, a ping dated tomorrow, a missing `date` and a malformed `date` each answer 400 and write nothing;
   - a second ping with the same day in its `date` replaces the row, a ping dated the next day adds one (inject the clock);
   - unknown project answers 404 and writes nothing;
-  - each validation failure (not JSON, array body, missing `schema`, `schema: 0`, bad UUID, 17 KiB body, 201 leaves, depth 7) answers its status and writes nothing;
+  - each validation failure (not JSON, array body, missing `schemaVersion`, `schemaVersion: 0`, bad UUID, 17 KiB body, 201 leaves, depth 7) answers its status and writes nothing;
   - the 21st distinct install from one IP for one `day` answers 429, the same install dated the day before answers 204, an already-known install from that IP still answers 204;
   - the 31st request in a minute answers 429, and the next minute answers 204.
 - `internal/api/clientip_test.go`: `X-Forwarded-For` is ignored from an untrusted peer and used from a trusted one, including a chain of two trusted proxies.

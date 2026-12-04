@@ -31,7 +31,7 @@ Pings are stored (spec `2026-12-04-01`) and nothing reads them. Two views are ne
        "firstSeenAt": "2026-11-02T09:12:00Z",
        "lastSeenAt": "2026-12-04T10:00:03Z",
        "days": 31,
-       "payload": { "schema": 1, "installUid": "8c1f0e0e-…", "version": "0.65.0", "metrics": { "users": 3 } }
+       "payload": { "schemaVersion": 1, "installUid": "8c1f0e0e-…", "version": "0.65.0", "metrics": { "users": 3 } }
    } ] }
    ```
 
@@ -68,7 +68,7 @@ Pings are stored (spec `2026-12-04-01`) and nothing reads them. Two views are ne
    - a number goes to `numbers`. `installs` counts the installs where the path is present, `nonZero` those where it is not 0. Percentiles use the nearest-rank method on the installs where the path is present;
    - a string or a boolean goes to `values`, as a count of installs per value. A path keeps its 50 most frequent values, the rest is summed under `"(other)"`;
    - arrays and `null` are ignored;
-   - the envelope fields `schema`, `installUid` and `date` are skipped.
+   - the envelope fields `schemaVersion`, `installUid` and `date` are skipped.
 
    The receiver does not know the names `version`, `context` or `metrics`: they are the products' convention, and the rules above apply to any shape.
 
@@ -85,7 +85,7 @@ Pings are stored (spec `2026-12-04-01`) and nothing reads them. Two views are ne
 - `internal/api/installs_test.go`: latest ping per install is returned (an older day is not), order is most recent first, an install outside `activeWithin` is absent, `limit` caps the list, `days` and `firstSeenAt` are right, another project's installs are absent, the detail endpoint returns the history newest first and 404 for an unknown UID.
 - `internal/api/stats_test.go`:
   - three installs with known payloads give the exact `numbers` (including `installs` lower than the total when a path is missing from one payload, and `nonZero`) and `values`;
-  - nested objects produce dotted paths, booleans land in `values` as `"true"`/`"false"`, arrays and `null` produce nothing, `schema`, `installUid` and `date` are absent, and a root-level string such as `version` lands in `values` under its own name;
+  - nested objects produce dotted paths, booleans land in `values` as `"true"`/`"false"`, arrays and `null` produce nothing, `schemaVersion`, `installUid` and `date` are absent, and a root-level string such as `version` lands in `values` under its own name;
   - a path with 60 distinct values returns 50 and `"(other)"`;
   - only the latest payload of an install counts (an older ping with other values does not);
   - no active install gives `installs: 0` and empty maps, not an error.
