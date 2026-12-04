@@ -130,3 +130,150 @@ func (s *Store) SavePing(ctx context.Context, ping Ping, maxInstalls int) error 
 func formatTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
+
+// ErrNotFound is returned when an install has no ping.
+var ErrNotFound = errors.New("not found")
+
+// Install is the latest ping of an install, with a summary of its history.
+// The times are in the storage format (RFC 3339, UTC).
+type Install struct {
+	InstallUID  string
+	FirstSeenAt string
+	LastSeenAt  string // received_at of the latest ping
+	Days        int    // number of days with a ping
+	Payload     string // the latest ping
+}
+
+// DayPing is the ping of an install for one day.
+type DayPing struct {
+	Day        string
+	ReceivedAt string
+	Payload    string
+}
+
+// History is an install and its most recent pings, newest first.
+type History struct {
+	FirstSeenAt string
+	Days        int
+	Pings       []DayPing
+}
+
+// LatestPings returns the latest ping (the row with the highest day) of each
+// install of the project, when it was received at or after since, most recent
+// first. A negative limit means no limit.
+func (s *Store) LatestPings(ctx context.Context, project string, since time.Time, limit int) ([]Install, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT p.install_uid, a.first_seen, p.received_at, a.days, p.payload
+		   FROM pings p
+		   JOIN (SELECT install_uid, MAX(day) AS day, MIN(received_at) AS first_seen, COUNT(*) AS days
+		           FROM pings WHERE project = ?1 GROUP BY install_uid) a
+		     ON a.install_uid = p.install_uid AND a.day = p.day
+		  WHERE p.project = ?1 AND p.received_at >= ?2
+		  ORDER BY p.received_at DESC, p.install_uid
+		  LIMIT ?3`,
+		project, formatTime(since), limit)
+	if err != nil {
+		return nil, fmt.Errorf("latest pings: %w", err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	installs := []Install{}
+
+	for rows.Next() {
+		var install Install
+		if err := rows.Scan(&install.InstallUID, &install.FirstSeenAt, &install.LastSeenAt,
+			&install.Days, &install.Payload); err != nil {
+			return nil, fmt.Errorf("latest pings: %w", err)
+		}
+
+		installs = append(installs, install)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("latest pings: %w", err)
+	}
+
+	return installs, nil
+}
+
+// InstallHistory returns an install and its maxPings most recent pings. It
+// returns ErrNotFound when the install never sent a ping to the project.
+func (s *Store) InstallHistory(ctx context.Context, project, installUID string, maxPings int) (History, error) {
+	var (
+		history   History
+		firstSeen sql.NullString
+	)
+
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*), MIN(received_at) FROM pings WHERE project = ? AND install_uid = ?`,
+		project, installUID).Scan(&history.Days, &firstSeen)
+	if err != nil {
+		return History{}, fmt.Errorf("install history: %w", err)
+	}
+
+	if history.Days == 0 {
+		return History{}, ErrNotFound
+	}
+
+	history.FirstSeenAt = firstSeen.String
+
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT day, received_at, payload FROM pings
+		  WHERE project = ? AND install_uid = ? ORDER BY day DESC LIMIT ?`,
+		project, installUID, maxPings)
+	if err != nil {
+		return History{}, fmt.Errorf("install history: %w", err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var ping DayPing
+		if err := rows.Scan(&ping.Day, &ping.ReceivedAt, &ping.Payload); err != nil {
+			return History{}, fmt.Errorf("install history: %w", err)
+		}
+
+		history.Pings = append(history.Pings, ping)
+	}
+
+	if err := rows.Err(); err != nil {
+		return History{}, fmt.Errorf("install history: %w", err)
+	}
+
+	return history, nil
+}
+
+// DailyInstalls returns the number of installs of the project per day, from
+// fromDay (YYYY-MM-DD) on. Days without a ping are absent.
+func (s *Store) DailyInstalls(ctx context.Context, project, fromDay string) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT day, COUNT(*) FROM pings WHERE project = ? AND day >= ? GROUP BY day`,
+		project, fromDay)
+	if err != nil {
+		return nil, fmt.Errorf("daily installs: %w", err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	counts := map[string]int{}
+
+	for rows.Next() {
+		var (
+			day   string
+			count int
+		)
+
+		if err := rows.Scan(&day, &count); err != nil {
+			return nil, fmt.Errorf("daily installs: %w", err)
+		}
+
+		counts[day] = count
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("daily installs: %w", err)
+	}
+
+	return counts, nil
+}

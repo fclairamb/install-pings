@@ -15,10 +15,11 @@ import (
 
 // Error codes of the API.
 const (
-	codeValidation  = "VALIDATION_ERROR"
-	codeNotFound    = "NOT_FOUND"
-	codeRateLimited = "RATE_LIMITED"
-	codeInternal    = "INTERNAL_ERROR"
+	codeValidation   = "VALIDATION_ERROR"
+	codeNotFound     = "NOT_FOUND"
+	codeUnauthorized = "UNAUTHORIZED"
+	codeRateLimited  = "RATE_LIMITED"
+	codeInternal     = "INTERNAL_ERROR"
 )
 
 // Options is what the API needs to run.
@@ -27,7 +28,9 @@ type Options struct {
 	Projects       []string
 	IPSecret       string
 	TrustedProxies []netip.Prefix
-	Logger         *slog.Logger
+	// AdminToken protects the read endpoints. They are off when it is empty.
+	AdminToken string
+	Logger     *slog.Logger
 	// Now is the clock. It defaults to time.Now.
 	Now func() time.Time
 }
@@ -37,6 +40,7 @@ type server struct {
 	projects       []string
 	ipSecret       []byte
 	trustedProxies []netip.Prefix
+	adminToken     string
 	logger         *slog.Logger
 	now            func() time.Time
 	limiter        *rateLimiter
@@ -49,6 +53,7 @@ func New(opts Options) http.Handler {
 		projects:       opts.Projects,
 		ipSecret:       []byte(opts.IPSecret),
 		trustedProxies: opts.TrustedProxies,
+		adminToken:     opts.AdminToken,
 		logger:         opts.Logger,
 		now:            opts.Now,
 		limiter:        &rateLimiter{},
@@ -60,6 +65,10 @@ func New(opts Options) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/{project}/pings", srv.postPing)
+	mux.HandleFunc("GET /v1/{project}/installs", srv.read(srv.listInstalls))
+	mux.HandleFunc("GET /v1/{project}/installs/{uid}", srv.read(srv.getInstall))
+	mux.HandleFunc("GET /v1/{project}/stats", srv.read(srv.getStats))
+	mux.HandleFunc("GET /v1/{project}/stats/daily", srv.read(srv.getDailyStats))
 	mux.HandleFunc("GET /healthz", srv.healthz)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound, "Not found", "no such endpoint")

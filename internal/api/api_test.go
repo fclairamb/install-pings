@@ -20,6 +20,7 @@ import (
 
 const (
 	testSecret  = "0123456789abcdef0123456789abcdef"
+	testToken   = "admin-token-0123456789abcdef0123456789"
 	testProject = "solidping"
 	testIP      = "203.0.113.77"
 )
@@ -57,11 +58,12 @@ func newTestEnv(t *testing.T, customize ...func(*Options)) *testEnv {
 
 	env := &testEnv{t: t, store: st, db: db, now: testNow, logs: &bytes.Buffer{}}
 	opts := Options{
-		Store:    st,
-		Projects: []string{testProject, "dbbat"},
-		IPSecret: testSecret,
-		Logger:   slog.New(slog.NewJSONHandler(env.logs, nil)),
-		Now:      func() time.Time { return env.now },
+		Store:      st,
+		Projects:   []string{testProject, "dbbat"},
+		IPSecret:   testSecret,
+		AdminToken: testToken,
+		Logger:     slog.New(slog.NewJSONHandler(env.logs, nil)),
+		Now:        func() time.Time { return env.now },
 	}
 
 	for _, fn := range customize {
@@ -112,6 +114,40 @@ func (e *testEnv) mustPost(project, body string) {
 	if rec := e.post(project, body); rec.Code != http.StatusNoContent {
 		e.t.Fatalf("ping answered %d, want 204: %s", rec.Code, rec.Body)
 	}
+}
+
+// seed stores a ping of install n, dated and received at the current clock.
+// Each install has its own address, so the rate limits never apply.
+func (e *testEnv) seed(project string, n int, extra ...string) {
+	e.t.Helper()
+
+	ip := fmt.Sprintf("198.51.%d.%d", n/250, n%250+1)
+
+	rec := e.do(http.MethodPost, "/v1/"+project+"/pings", pingBody(uid(n), e.now, extra...), ip)
+	if rec.Code != http.StatusNoContent {
+		e.t.Fatalf("ping of install %d answered %d, want 204: %s", n, rec.Code, rec.Body)
+	}
+}
+
+// get calls a read endpoint with the admin token and decodes a 200 into out.
+func (e *testEnv) get(path string, out any) {
+	e.t.Helper()
+
+	rec := e.getRaw(path)
+	if rec.Code != http.StatusOK {
+		e.t.Fatalf("GET %s answered %d, want 200: %s", path, rec.Code, rec.Body)
+	}
+
+	if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+		e.t.Fatalf("GET %s: %v: %s", path, err, rec.Body)
+	}
+}
+
+// getRaw calls a read endpoint with the admin token.
+func (e *testEnv) getRaw(path string) *httptest.ResponseRecorder {
+	e.t.Helper()
+
+	return e.do(http.MethodGet, path, "", testIP, "Authorization", "Bearer "+testToken)
 }
 
 type pingRow struct {

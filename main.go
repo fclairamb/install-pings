@@ -50,6 +50,7 @@ func run(logger *slog.Logger) error {
 			Projects:       cfg.Projects,
 			IPSecret:       cfg.IPSecret,
 			TrustedProxies: cfg.TrustedProxies,
+			AdminToken:     cfg.AdminToken,
 			Logger:         logger,
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -65,7 +66,7 @@ func run(logger *slog.Logger) error {
 
 	go func() { failed <- server.ListenAndServe() }()
 
-	logger.Info("listening", "address", cfg.Listen, "projects", cfg.Projects)
+	logger.Info("listening", "address", cfg.Listen, "projects", cfg.Projects, "readAPI", cfg.AdminToken != "")
 
 	select {
 	case err := <-failed:

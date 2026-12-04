@@ -7,8 +7,8 @@ It was written for [SolidPing](https://github.com/fclairamb/solidping), which
 sends one ping a day to `usage.solidping.io`. It is not specific to SolidPing:
 each product is a `project` in the URL.
 
-Status: the receiver (`POST /v1/{project}/pings`) is implemented. The read endpoints
-are specified in [`specs/todos/`](specs/todos/).
+Status: the receiver and the read endpoints are implemented. The Docker image is
+specified in [`specs/todos/`](specs/todos/).
 
 ## What it stores
 
@@ -63,6 +63,52 @@ A ping answers `204`. It is refused when its `date` is in the future or more tha
 or is nested more than 6 levels deep (`400`). One address may send 30 requests a
 minute and 20 distinct installs per project and day (`429`).
 
+## Reading the pings
+
+Every `GET /v1/...` endpoint requires `Authorization: Bearer $PINGS_ADMIN_TOKEN`.
+One token gives access to every project.
+
+```bash
+URL=http://localhost:8080
+AUTH="Authorization: Bearer $PINGS_ADMIN_TOKEN"
+
+# Send a ping (public)
+curl -i -X POST "$URL/v1/solidping/pings" -d '{
+  "schemaVersion": 1,
+  "installUid": "8c1f0e0e-5d0b-4e55-9c0a-2f6f1f0c7a11",
+  "date": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'",
+  "version": "0.65.0",
+  "context": { "os": "linux", "dbType": "sqlite" },
+  "metrics": { "users": 3, "checksByType": { "http": 10, "tcp": 4 } }
+}'
+
+# Latest ping of each install seen in the last 72 hours, most recent first
+curl -H "$AUTH" "$URL/v1/solidping/installs?activeWithin=72h&limit=100"
+
+# One install and its 90 most recent pings
+curl -H "$AUTH" "$URL/v1/solidping/installs/8c1f0e0e-5d0b-4e55-9c0a-2f6f1f0c7a11"
+
+# Aggregate of the latest payload of each active install
+curl -H "$AUTH" "$URL/v1/solidping/stats?activeWithin=72h"
+
+# Installs per day, oldest first
+curl -H "$AUTH" "$URL/v1/solidping/stats/daily?days=90"
+
+# Liveness (public)
+curl -i "$URL/healthz"
+```
+
+An install is active when its latest ping was received within `activeWithin`
+(a Go duration, `72h` by default, `8760h` at most).
+
+`stats` flattens each payload into dotted paths (`metrics.checksByType.http`):
+
+- a number goes to `numbers`, with `installs` (where the path is present),
+  `nonZero`, `sum`, `min`, `max`, `avg`, `p50` and `p90` (nearest rank);
+- a string or a boolean goes to `values`, as a count of installs per value. A path
+  keeps its 50 most frequent values, the rest is summed under `(other)`;
+- arrays, `null` and the envelope fields are ignored.
+
 ## Configuration
 
 Environment variables only.
@@ -74,6 +120,7 @@ Environment variables only.
 | `PINGS_PROJECTS` | required | Comma-separated allowlist, e.g. `solidping`. Each name matches `^[a-z][a-z0-9-]{0,31}$` |
 | `PINGS_IP_SECRET` | required, 32 characters minimum | Key of the IP hash |
 | `PINGS_TRUSTED_PROXIES` | empty | Comma-separated CIDRs whose `X-Forwarded-For` is trusted |
+| `PINGS_ADMIN_TOKEN` | empty, 32 characters minimum when set | Bearer token of the read endpoints. Unset, they answer `404` |
 
 A missing or invalid variable stops the process at startup with a message naming it.
 

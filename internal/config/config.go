@@ -17,6 +17,7 @@ const (
 	envProjects       = "PINGS_PROJECTS"
 	envIPSecret       = "PINGS_IP_SECRET" //nolint:gosec // G101: a variable name, not a credential.
 	envTrustedProxies = "PINGS_TRUSTED_PROXIES"
+	envAdminToken     = "PINGS_ADMIN_TOKEN" //nolint:gosec // G101: a variable name, not a credential.
 )
 
 var projectName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -28,15 +29,18 @@ type Config struct {
 	Projects       []string
 	IPSecret       string
 	TrustedProxies []netip.Prefix
+	// AdminToken is empty when the read API is off.
+	AdminToken string
 }
 
 // Load builds the configuration from getenv (os.Getenv in production).
 // Every error names the variable at fault.
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		Listen:   getenv(envListen),
-		DBPath:   getenv(envDBPath),
-		IPSecret: getenv(envIPSecret),
+		Listen:     getenv(envListen),
+		DBPath:     getenv(envDBPath),
+		IPSecret:   getenv(envIPSecret),
+		AdminToken: getenv(envAdminToken),
 	}
 
 	if cfg.Listen == "" {
@@ -59,6 +63,10 @@ func Load(getenv func(string) string) (Config, error) {
 
 	if cfg.TrustedProxies, err = parsePrefixes(getenv(envTrustedProxies)); err != nil {
 		return Config{}, err
+	}
+
+	if cfg.AdminToken != "" && len(cfg.AdminToken) < minSecretLength {
+		return Config{}, fmt.Errorf("%s must be at least %d characters", envAdminToken, minSecretLength)
 	}
 
 	return cfg, nil
