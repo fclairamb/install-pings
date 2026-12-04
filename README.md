@@ -46,7 +46,7 @@ whatever fields the installs sent.
 {
   "schema": 1,
   "installUid": "8c1f0e0e-5d0b-4e55-9c0a-2f6f1f0c7a11",
-  "sentAt": "2026-12-04T10:00:00Z",
+  "date": "2026-12-04T10:00:00Z",
   "version": "0.65.0",
   "context": { "os": "linux", "dbType": "sqlite" },
   "metrics": { "users": 3, "checksByType": { "http": 10, "tcp": 4 } }
