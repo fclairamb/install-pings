@@ -7,7 +7,8 @@ It was written for [SolidPing](https://github.com/fclairamb/solidping), which
 sends one ping a day to `usage.solidping.io`. It is not specific to SolidPing:
 each product is a `project` in the URL.
 
-Status: specified, not implemented yet. See [`specs/todos/`](specs/todos/).
+Status: the receiver (`POST /v1/{project}/pings`) is implemented. The read endpoints
+are specified in [`specs/todos/`](specs/todos/).
 
 ## What it stores
 
@@ -56,3 +57,34 @@ whatever fields the installs sent.
 `schemaVersion`, `installUid` and `date` are required. Everything else belongs to the project.
 The convention is `version` at the root, `context` for what describes the install
 and `metrics` for what it uses.
+
+A ping answers `204`. It is refused when its `date` is in the future or more than
+2 days old (`400`), when the body is over 16 KiB (`413`), has more than 200 values
+or is nested more than 6 levels deep (`400`). One address may send 30 requests a
+minute and 20 distinct installs per project and day (`429`).
+
+## Configuration
+
+Environment variables only.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PINGS_LISTEN` | `:8080` | Listen address |
+| `PINGS_DB_PATH` | `./install-pings.db` | SQLite file |
+| `PINGS_PROJECTS` | required | Comma-separated allowlist, e.g. `solidping`. Each name matches `^[a-z][a-z0-9-]{0,31}$` |
+| `PINGS_IP_SECRET` | required, 32 characters minimum | Key of the IP hash |
+| `PINGS_TRUSTED_PROXIES` | empty | Comma-separated CIDRs whose `X-Forwarded-For` is trusted |
+
+A missing or invalid variable stops the process at startup with a message naming it.
+
+Behind a reverse proxy, set `PINGS_TRUSTED_PROXIES` to the proxy's network. Without it
+every ping comes from the proxy's address and shares its rate limits.
+
+## Development
+
+```bash
+make build   # ./install-pings
+make test    # go test -race ./...
+make lint    # golangci-lint run ./...
+PINGS_PROJECTS=solidping PINGS_IP_SECRET=$(openssl rand -hex 32) make run
+```
