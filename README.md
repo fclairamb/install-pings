@@ -7,11 +7,11 @@ It was written for [SolidPing](https://github.com/fclairamb/solidping), which
 sends one ping a day to `usage.solidping.io`. It is not specific to SolidPing:
 each product is a `project` in the URL.
 
-Status: specified, not implemented yet. See [`specs/todos/`](specs/todos/).
+Status: implemented. Specs are in [`specs/`](specs/).
 
 ## What it stores
 
-One row per project, install and day:
+One row per project, install and day, in PostgreSQL:
 
 | Column | Content |
 |---|---|
@@ -20,10 +20,13 @@ One row per project, install and day:
 | `day` | The UTC day of the report's `date`. Today or one of the 2 days before, never later |
 | `received_at` | The reception time, on the server's clock |
 | `ip_hash` | `HMAC-SHA256(secret, day + ip)` |
-| `payload` | The JSON body, as sent |
+| `payload` | The JSON body, as `jsonb` |
 
 The IP address is never stored and never logged. The hash changes every day, so
 it cannot link an install from one day to the next. It only serves to rate limit.
+
+The table and its index are created at startup when absent. `payload` is `jsonb`:
+the values are the ones sent, not the spacing or the order of the keys.
 
 The server does not know the fields of a payload. It checks an envelope
 (`schemaVersion`, `installUid`, `date`) and stores the rest. Statistics are computed from
@@ -56,3 +59,120 @@ whatever fields the installs sent.
 `schemaVersion`, `installUid` and `date` are required. Everything else belongs to the project.
 The convention is `version` at the root, `context` for what describes the install
 and `metrics` for what it uses.
+
+A ping answers `204`. It is refused when its `date` is in the future or more than
+2 days old (`400`), when the body is over 16 KiB (`413`), has more than 200 values
+or is nested more than 6 levels deep (`400`), or holds what `jsonb` or a 64-bit
+float cannot (`\u0000`, an unpaired surrogate, a number out of range: `400`).
+One address may send 30 requests a minute and 20 distinct installs per project
+and day (`429`).
+
+## Run it
+
+```bash
+docker run -d --name install-pings -p 8080:8080 \
+  -e PINGS_DATABASE_URL="postgres://install_pings:$DB_PASSWORD@db.acme.com:5432/install_pings?sslmode=require" \
+  -e PINGS_PROJECTS=solidping \
+  -e PINGS_IP_SECRET="$(openssl rand -hex 32)" \
+  -e PINGS_ADMIN_TOKEN="$(openssl rand -hex 32)" \
+  ghcr.io/fclairamb/install-pings:latest
+
+curl -i localhost:8080/healthz
+```
+
+The image runs as a non-root user (uid 65532) and listens on `8080`. It keeps
+nothing on disk: all the data is in PostgreSQL. Images are built for `linux/amd64` and
+`linux/arm64`: `main` and `sha-<commit>` on every push to `main`, the version and
+`latest` on a `v*` tag.
+
+Keep `PINGS_IP_SECRET` stable across restarts: a new secret changes today's hashes,
+which resets the per-address limits of the day.
+
+Run one replica. The limit of 30 requests a minute is kept in memory, so each pod
+counts on its own. A rolling update briefly runs two pods: for that moment an
+address may send up to 30 requests a minute to each. This is acceptable. The limit of
+20 installs per address and day is enforced in PostgreSQL and holds with any number
+of pods.
+
+Each process opens at most 4 connections.
+
+## Reading the pings
+
+Every `GET /v1/...` endpoint requires `Authorization: Bearer $PINGS_ADMIN_TOKEN`.
+One token gives access to every project.
+
+```bash
+URL=http://localhost:8080
+AUTH="Authorization: Bearer $PINGS_ADMIN_TOKEN"
+
+# Send a ping (public)
+curl -i -X POST "$URL/v1/solidping/pings" -d '{
+  "schemaVersion": 1,
+  "installUid": "8c1f0e0e-5d0b-4e55-9c0a-2f6f1f0c7a11",
+  "date": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'",
+  "version": "0.65.0",
+  "context": { "os": "linux", "dbType": "sqlite" },
+  "metrics": { "users": 3, "checksByType": { "http": 10, "tcp": 4 } }
+}'
+
+# Latest ping of each install seen in the last 72 hours, most recent first
+curl -H "$AUTH" "$URL/v1/solidping/installs?activeWithin=72h&limit=100"
+
+# One install and its 90 most recent pings
+curl -H "$AUTH" "$URL/v1/solidping/installs/8c1f0e0e-5d0b-4e55-9c0a-2f6f1f0c7a11"
+
+# Aggregate of the latest payload of each active install
+curl -H "$AUTH" "$URL/v1/solidping/stats?activeWithin=72h"
+
+# Installs per day, oldest first
+curl -H "$AUTH" "$URL/v1/solidping/stats/daily?days=90"
+
+# Liveness (public)
+curl -i "$URL/healthz"
+```
+
+An install is active when its latest ping was received within `activeWithin`
+(a Go duration, `72h` by default, `8760h` at most).
+
+`stats` flattens each payload into dotted paths (`metrics.checksByType.http`):
+
+- a number goes to `numbers`, with `installs` (where the path is present),
+  `nonZero`, `sum`, `min`, `max`, `avg`, `p50` and `p90` (nearest rank);
+- a string or a boolean goes to `values`, as a count of installs per value. A path
+  keeps its 50 most frequent values, the rest is summed under `(other)`;
+- arrays, `null` and the envelope fields are ignored.
+
+## Configuration
+
+Environment variables only.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PINGS_LISTEN` | `:8080` | Listen address |
+| `PINGS_DATABASE_URL` | required | PostgreSQL URL (`postgres://user:password@host:5432/dbname?sslmode=require`) or keyword DSN. Never logged |
+| `PGPASSWORD` | empty | The password, when `PINGS_DATABASE_URL` has none. The other libpq variables (`PGHOST`, `PGUSER`, `PGSSLMODE`...) work the same way |
+| `PINGS_PROJECTS` | required | Comma-separated allowlist, e.g. `solidping`. Each name matches `^[a-z][a-z0-9-]{0,31}$` |
+| `PINGS_IP_SECRET` | required, 32 characters minimum | Key of the IP hash |
+| `PINGS_TRUSTED_PROXIES` | empty | Comma-separated CIDRs whose `X-Forwarded-For` is trusted |
+| `PINGS_ADMIN_TOKEN` | empty, 32 characters minimum when set | Bearer token of the read endpoints. Unset, they answer `404` |
+
+A missing or invalid variable stops the process at startup with a message naming it.
+
+Behind a reverse proxy, set `PINGS_TRUSTED_PROXIES` to the proxy's network. Without it
+every ping comes from the proxy's address and shares its rate limits.
+
+## Development
+
+```bash
+make build   # ./install-pings
+make db      # a throwaway PostgreSQL in Docker, prints `export PINGS_TEST_DATABASE_URL=...`
+make test    # go test -race ./..., needs PINGS_TEST_DATABASE_URL
+make lint    # golangci-lint run ./...
+make db-stop
+
+PINGS_DATABASE_URL=$PINGS_TEST_DATABASE_URL PINGS_PROJECTS=solidping \
+  PINGS_IP_SECRET=$(openssl rand -hex 32) make run
+```
+
+The tests need a real PostgreSQL and fail without `PINGS_TEST_DATABASE_URL`. Each
+test works in its own schema and drops it.
