@@ -87,7 +87,7 @@ func TestAddressAndPayloadAreNeverLogged(t *testing.T) {
 	}
 
 	logs := env.logs.String()
-	if strings.Count(logs, `"pattern":"POST /v1/{project}/pings"`) < 5 {
+	if strings.Count(logs, `"pattern":"/v1/{project}/pings"`) < 5 {
 		t.Fatalf("the requests are not in the log output: %s", logs)
 	}
 

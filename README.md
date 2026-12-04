@@ -7,8 +7,7 @@ It was written for [SolidPing](https://github.com/fclairamb/solidping), which
 sends one ping a day to `usage.solidping.io`. It is not specific to SolidPing:
 each product is a `project` in the URL.
 
-Status: the receiver and the read endpoints are implemented. The Docker image is
-specified in [`specs/todos/`](specs/todos/).
+Status: implemented. Specs are in [`specs/`](specs/).
 
 ## What it stores
 
@@ -62,6 +61,30 @@ A ping answers `204`. It is refused when its `date` is in the future or more tha
 2 days old (`400`), when the body is over 16 KiB (`413`), has more than 200 values
 or is nested more than 6 levels deep (`400`). One address may send 30 requests a
 minute and 20 distinct installs per project and day (`429`).
+
+## Run it
+
+```bash
+docker run -d --name install-pings -p 8080:8080 \
+  -v install-pings-data:/data \
+  -e PINGS_PROJECTS=solidping \
+  -e PINGS_IP_SECRET="$(openssl rand -hex 32)" \
+  -e PINGS_ADMIN_TOKEN="$(openssl rand -hex 32)" \
+  ghcr.io/fclairamb/install-pings:latest
+
+curl -i localhost:8080/healthz
+```
+
+The image runs as a non-root user (uid 65532), listens on `8080` and keeps its
+SQLite file in `/data/install-pings.db`. Images are built for `linux/amd64` and
+`linux/arm64`: `main` and `sha-<commit>` on every push to `main`, the version and
+`latest` on a `v*` tag.
+
+Keep `PINGS_IP_SECRET` stable across restarts: a new secret changes today's hashes,
+which resets the per-address limits of the day.
+
+Run one replica only. The SQLite file cannot be shared between two processes on
+different hosts, and the per-minute rate limit is kept in memory.
 
 ## Reading the pings
 

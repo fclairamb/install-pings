@@ -271,7 +271,7 @@ func TestAccessLog(t *testing.T) {
 
 	want := map[string]any{
 		"method":  "POST",
-		"pattern": "POST /v1/{project}/pings",
+		"pattern": "/v1/{project}/pings",
 		"project": testProject,
 		"status":  float64(http.StatusNoContent),
 	}

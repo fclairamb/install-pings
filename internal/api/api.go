@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/fclairamb/install-pings/internal/store"
@@ -159,7 +160,7 @@ func (s *server) accessLog(next http.Handler) http.Handler {
 
 			s.logger.Info("request",
 				"method", r.Method,
-				"pattern", r.Pattern,
+				"pattern", r.Pattern[strings.IndexByte(r.Pattern, ' ')+1:], // without the method
 				"project", r.PathValue("project"),
 				"status", rec.status,
 				"duration", time.Since(start).String(),
