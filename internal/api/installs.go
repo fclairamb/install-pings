@@ -74,8 +74,8 @@ func (s *server) listInstalls(w http.ResponseWriter, r *http.Request, project st
 	for i, install := range installs {
 		data[i] = installBody{
 			InstallUID:  install.InstallUID,
-			FirstSeenAt: install.FirstSeenAt,
-			LastSeenAt:  install.LastSeenAt,
+			FirstSeenAt: formatTime(install.FirstSeenAt),
+			LastSeenAt:  formatTime(install.LastSeenAt),
 			Days:        install.Days,
 			Payload:     json.RawMessage(install.Payload),
 		}
@@ -102,16 +102,21 @@ func (s *server) getInstall(w http.ResponseWriter, r *http.Request, project stri
 
 	body := installHistoryBody{
 		InstallUID:  installUID,
-		FirstSeenAt: history.FirstSeenAt,
-		LastSeenAt:  history.Pings[0].ReceivedAt,
+		FirstSeenAt: formatTime(history.FirstSeenAt),
+		LastSeenAt:  formatTime(history.Pings[0].ReceivedAt),
 		Days:        history.Days,
 		Pings:       make([]dayPingBody, len(history.Pings)),
 	}
 	for i, ping := range history.Pings {
-		body.Pings[i] = dayPingBody{Day: ping.Day, ReceivedAt: ping.ReceivedAt, Payload: json.RawMessage(ping.Payload)}
+		body.Pings[i] = dayPingBody{Day: ping.Day, ReceivedAt: formatTime(ping.ReceivedAt), Payload: json.RawMessage(ping.Payload)}
 	}
 
 	writeJSON(w, http.StatusOK, body)
+}
+
+// formatTime is the format of the times of the API: RFC 3339, in UTC.
+func formatTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339)
 }
 
 // activeWithinParam reads the activeWithin query parameter, a Go duration.

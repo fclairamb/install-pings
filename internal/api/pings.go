@@ -66,24 +66,24 @@ func (s *server) postPing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var payload bytes.Buffer
-	if err := json.Compact(&payload, body); err != nil {
-		writeError(w, http.StatusBadRequest, codeValidation, "Validation error", "the body is not a JSON object")
-
-		return
-	}
-
 	err = s.store.SavePing(r.Context(), store.Ping{
 		Project:    project,
 		InstallUID: installUID,
 		Day:        day,
 		ReceivedAt: now,
 		IPHash:     ipHash(s.ipSecret, day, ip),
-		Payload:    payload.String(),
+		Payload:    string(body),
 	}, maxInstallsPerIP)
 	if errors.Is(err, store.ErrTooManyInstalls) {
 		writeError(w, http.StatusTooManyRequests, codeRateLimited, "Too many requests",
 			fmt.Sprintf("more than %d installs from this address for this day", maxInstallsPerIP))
+
+		return
+	}
+
+	if errors.Is(err, store.ErrInvalidPayload) {
+		writeError(w, http.StatusBadRequest, codeValidation, "Validation error",
+			"the body cannot be stored: it holds a \\u0000, an unpaired surrogate or a number out of range")
 
 		return
 	}
@@ -142,6 +142,13 @@ func validatePing(body []byte, now time.Time) (installUID, day, detail string) {
 
 	if depth > maxDepth {
 		return "", "", fmt.Sprintf("the body is nested %d levels deep, the limit is %d", depth, maxDepth)
+	}
+
+	// The statistics read numbers as 64-bit floats. A number that does not fit
+	// one would make every later read of the project fail.
+	var floats map[string]any
+	if err := json.Unmarshal(body, &floats); err != nil {
+		return "", "", "a number of the body does not fit a 64-bit float"
 	}
 
 	return installUID, day, ""

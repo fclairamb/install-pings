@@ -11,7 +11,7 @@ Status: implemented. Specs are in [`specs/`](specs/).
 
 ## What it stores
 
-One row per project, install and day:
+One row per project, install and day, in PostgreSQL:
 
 | Column | Content |
 |---|---|
@@ -20,10 +20,13 @@ One row per project, install and day:
 | `day` | The UTC day of the report's `date`. Today or one of the 2 days before, never later |
 | `received_at` | The reception time, on the server's clock |
 | `ip_hash` | `HMAC-SHA256(secret, day + ip)` |
-| `payload` | The JSON body, as sent |
+| `payload` | The JSON body, as `jsonb` |
 
 The IP address is never stored and never logged. The hash changes every day, so
 it cannot link an install from one day to the next. It only serves to rate limit.
+
+The table and its index are created at startup when absent. `payload` is `jsonb`:
+the values are the ones sent, not the spacing or the order of the keys.
 
 The server does not know the fields of a payload. It checks an envelope
 (`schemaVersion`, `installUid`, `date`) and stores the rest. Statistics are computed from
@@ -59,14 +62,16 @@ and `metrics` for what it uses.
 
 A ping answers `204`. It is refused when its `date` is in the future or more than
 2 days old (`400`), when the body is over 16 KiB (`413`), has more than 200 values
-or is nested more than 6 levels deep (`400`). One address may send 30 requests a
-minute and 20 distinct installs per project and day (`429`).
+or is nested more than 6 levels deep (`400`), or holds what `jsonb` or a 64-bit
+float cannot (`\u0000`, an unpaired surrogate, a number out of range: `400`).
+One address may send 30 requests a minute and 20 distinct installs per project
+and day (`429`).
 
 ## Run it
 
 ```bash
 docker run -d --name install-pings -p 8080:8080 \
-  -v install-pings-data:/data \
+  -e PINGS_DATABASE_URL="postgres://install_pings:$DB_PASSWORD@db.acme.com:5432/install_pings?sslmode=require" \
   -e PINGS_PROJECTS=solidping \
   -e PINGS_IP_SECRET="$(openssl rand -hex 32)" \
   -e PINGS_ADMIN_TOKEN="$(openssl rand -hex 32)" \
@@ -75,16 +80,21 @@ docker run -d --name install-pings -p 8080:8080 \
 curl -i localhost:8080/healthz
 ```
 
-The image runs as a non-root user (uid 65532), listens on `8080` and keeps its
-SQLite file in `/data/install-pings.db`. Images are built for `linux/amd64` and
+The image runs as a non-root user (uid 65532) and listens on `8080`. It keeps
+nothing on disk: all the data is in PostgreSQL. Images are built for `linux/amd64` and
 `linux/arm64`: `main` and `sha-<commit>` on every push to `main`, the version and
 `latest` on a `v*` tag.
 
 Keep `PINGS_IP_SECRET` stable across restarts: a new secret changes today's hashes,
 which resets the per-address limits of the day.
 
-Run one replica only. The SQLite file cannot be shared between two processes on
-different hosts, and the per-minute rate limit is kept in memory.
+Run one replica. The limit of 30 requests a minute is kept in memory, so each pod
+counts on its own. A rolling update briefly runs two pods: for that moment an
+address may send up to 30 requests a minute to each. This is acceptable. The limit of
+20 installs per address and day is enforced in PostgreSQL and holds with any number
+of pods.
+
+Each process opens at most 4 connections.
 
 ## Reading the pings
 
@@ -139,7 +149,8 @@ Environment variables only.
 | Variable | Default | Meaning |
 |---|---|---|
 | `PINGS_LISTEN` | `:8080` | Listen address |
-| `PINGS_DB_PATH` | `./install-pings.db` | SQLite file |
+| `PINGS_DATABASE_URL` | required | PostgreSQL URL (`postgres://user:password@host:5432/dbname?sslmode=require`) or keyword DSN. Never logged |
+| `PGPASSWORD` | empty | The password, when `PINGS_DATABASE_URL` has none. The other libpq variables (`PGHOST`, `PGUSER`, `PGSSLMODE`...) work the same way |
 | `PINGS_PROJECTS` | required | Comma-separated allowlist, e.g. `solidping`. Each name matches `^[a-z][a-z0-9-]{0,31}$` |
 | `PINGS_IP_SECRET` | required, 32 characters minimum | Key of the IP hash |
 | `PINGS_TRUSTED_PROXIES` | empty | Comma-separated CIDRs whose `X-Forwarded-For` is trusted |
@@ -154,7 +165,14 @@ every ping comes from the proxy's address and shares its rate limits.
 
 ```bash
 make build   # ./install-pings
-make test    # go test -race ./...
+make db      # a throwaway PostgreSQL in Docker, prints `export PINGS_TEST_DATABASE_URL=...`
+make test    # go test -race ./..., needs PINGS_TEST_DATABASE_URL
 make lint    # golangci-lint run ./...
-PINGS_PROJECTS=solidping PINGS_IP_SECRET=$(openssl rand -hex 32) make run
+make db-stop
+
+PINGS_DATABASE_URL=$PINGS_TEST_DATABASE_URL PINGS_PROJECTS=solidping \
+  PINGS_IP_SECRET=$(openssl rand -hex 32) make run
 ```
+
+The tests need a real PostgreSQL and fail without `PINGS_TEST_DATABASE_URL`. Each
+test works in its own schema and drops it.

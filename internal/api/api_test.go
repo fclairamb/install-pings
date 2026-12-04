@@ -3,14 +3,17 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"path/filepath"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,29 +35,65 @@ type testEnv struct {
 	t       *testing.T
 	handler http.Handler
 	store   *store.Store
-	db      *sql.DB // a second connection, to read what the server wrote
+	db      *sql.DB // the test's own connections, to read what the server wrote
 	now     time.Time
 	logs    *bytes.Buffer
 }
 
+// newTestEnv gives the test its own PostgreSQL schema, dropped at the end,
+// in the database of PINGS_TEST_DATABASE_URL.
 func newTestEnv(t *testing.T, customize ...func(*Options)) *testEnv {
 	t.Helper()
 
-	path := filepath.Join(t.TempDir(), "pings.db")
+	baseURL := os.Getenv("PINGS_TEST_DATABASE_URL")
+	if baseURL == "" {
+		t.Fatal("PINGS_TEST_DATABASE_URL is not set. These tests need a PostgreSQL: " +
+			"run `make db` and export the URL it prints, then run the tests again.")
+	}
 
-	st, err := store.Open(t.Context(), path)
+	random := make([]byte, 8)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatalf("random schema name: %v", err)
+	}
+
+	schema := "test_" + hex.EncodeToString(random)
+
+	// pgx sends a parameter it does not know as a session setting.
+	databaseURL := baseURL + " search_path=" + schema
+	if strings.Contains(baseURL, "://") {
+		separator := "?"
+		if strings.Contains(baseURL, "?") {
+			separator = "&"
+		}
+
+		databaseURL = baseURL + separator + "search_path=" + schema
+	}
+
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+
+	db.SetMaxOpenConns(2)
+
+	if _, err := db.ExecContext(t.Context(), "CREATE SCHEMA "+schema); err != nil {
+		t.Fatalf("create schema %s: %v", schema, err)
+	}
+
+	t.Cleanup(func() {
+		if _, err := db.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Errorf("drop schema %s: %v", schema, err)
+		}
+
+		_ = db.Close()
+	})
+
+	st, err := store.Open(t.Context(), databaseURL)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 
 	t.Cleanup(func() { _ = st.Close() })
-
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatalf("open database: %v", err)
-	}
-
-	t.Cleanup(func() { _ = db.Close() })
 
 	env := &testEnv{t: t, store: st, db: db, now: testNow, logs: &bytes.Buffer{}}
 	opts := Options{
@@ -158,7 +197,8 @@ func (e *testEnv) rows() []pingRow {
 	e.t.Helper()
 
 	rows, err := e.db.QueryContext(e.t.Context(),
-		`SELECT project, install_uid, day, received_at, ip_hash, payload FROM pings ORDER BY project, install_uid, day`)
+		`SELECT project, install_uid, to_char(day, 'YYYY-MM-DD'), received_at, ip_hash, payload::text
+		   FROM pings ORDER BY project, install_uid, day`)
 	if err != nil {
 		e.t.Fatalf("read rows: %v", err)
 	}
@@ -168,10 +208,16 @@ func (e *testEnv) rows() []pingRow {
 	var result []pingRow
 
 	for rows.Next() {
-		var row pingRow
-		if err := rows.Scan(&row.Project, &row.InstallUID, &row.Day, &row.ReceivedAt, &row.IPHash, &row.Payload); err != nil {
+		var (
+			row        pingRow
+			receivedAt time.Time
+		)
+
+		if err := rows.Scan(&row.Project, &row.InstallUID, &row.Day, &receivedAt, &row.IPHash, &row.Payload); err != nil {
 			e.t.Fatalf("scan row: %v", err)
 		}
+
+		row.ReceivedAt = receivedAt.UTC().Format(time.RFC3339)
 
 		result = append(result, row)
 	}
@@ -199,15 +245,23 @@ func pingBody(installUID string, date time.Time, extra ...string) string {
 	return "{ " + strings.Join(members, ", ") + " }"
 }
 
-func compact(t *testing.T, body string) string {
+// wantSameJSON fails the test unless got and want are the same JSON value.
+// jsonb does not keep the spacing or the order of the keys.
+func wantSameJSON(t *testing.T, got, want string) {
 	t.Helper()
 
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, []byte(body)); err != nil {
-		t.Fatalf("compact: %v", err)
+	var gotValue, wantValue any
+	if err := json.Unmarshal([]byte(got), &gotValue); err != nil {
+		t.Fatalf("stored payload %q: %v", got, err)
 	}
 
-	return buf.String()
+	if err := json.Unmarshal([]byte(want), &wantValue); err != nil {
+		t.Fatalf("expected payload %q: %v", want, err)
+	}
+
+	if !reflect.DeepEqual(gotValue, wantValue) {
+		t.Errorf("payload\n got %s\nwant %s", got, want)
+	}
 }
 
 // wantError checks the status and the error shape of a response.
@@ -239,6 +293,8 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, code st
 }
 
 func TestHealthz(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	rec := env.do(http.MethodGet, "/healthz", "", testIP)
@@ -254,6 +310,8 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestUnknownEndpoint(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	wantError(t, env.do(http.MethodGet, "/nope", "", testIP), http.StatusNotFound, codeNotFound)
@@ -261,6 +319,8 @@ func TestUnknownEndpoint(t *testing.T) {
 }
 
 func TestAccessLog(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	env.mustPost(testProject, pingBody(uid(1), env.now))
 

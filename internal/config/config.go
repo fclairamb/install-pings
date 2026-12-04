@@ -13,7 +13,7 @@ const (
 	minSecretLength = 32
 
 	envListen         = "PINGS_LISTEN"
-	envDBPath         = "PINGS_DB_PATH"
+	envDatabaseURL    = "PINGS_DATABASE_URL"
 	envProjects       = "PINGS_PROJECTS"
 	envIPSecret       = "PINGS_IP_SECRET" //nolint:gosec // G101: a variable name, not a credential.
 	envTrustedProxies = "PINGS_TRUSTED_PROXIES"
@@ -24,8 +24,9 @@ var projectName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
 // Config is the server configuration.
 type Config struct {
-	Listen         string
-	DBPath         string
+	Listen string
+	// DatabaseURL may hold a password: never log it.
+	DatabaseURL    string
 	Projects       []string
 	IPSecret       string
 	TrustedProxies []netip.Prefix
@@ -37,18 +38,18 @@ type Config struct {
 // Every error names the variable at fault.
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		Listen:     getenv(envListen),
-		DBPath:     getenv(envDBPath),
-		IPSecret:   getenv(envIPSecret),
-		AdminToken: getenv(envAdminToken),
+		Listen:      getenv(envListen),
+		DatabaseURL: getenv(envDatabaseURL),
+		IPSecret:    getenv(envIPSecret),
+		AdminToken:  getenv(envAdminToken),
 	}
 
 	if cfg.Listen == "" {
 		cfg.Listen = ":8080"
 	}
 
-	if cfg.DBPath == "" {
-		cfg.DBPath = "./install-pings.db"
+	if cfg.DatabaseURL == "" {
+		return Config{}, errors.New(envDatabaseURL + " is required")
 	}
 
 	var err error

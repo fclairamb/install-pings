@@ -59,6 +59,8 @@ func seedInstalls(t *testing.T) *testEnv {
 }
 
 func TestListInstalls(t *testing.T) {
+	t.Parallel()
+
 	env := seedInstalls(t)
 
 	var got installsResponse
@@ -90,6 +92,8 @@ func TestListInstalls(t *testing.T) {
 }
 
 func TestListInstallsActiveWithin(t *testing.T) {
+	t.Parallel()
+
 	env := seedInstalls(t)
 
 	tests := []struct {
@@ -137,6 +141,8 @@ func TestListInstallsActiveWithin(t *testing.T) {
 }
 
 func TestListInstallsOtherProject(t *testing.T) {
+	t.Parallel()
+
 	env := seedInstalls(t)
 
 	var got installsResponse
@@ -148,6 +154,8 @@ func TestListInstallsOtherProject(t *testing.T) {
 }
 
 func TestListInstallsInvalidParameters(t *testing.T) {
+	t.Parallel()
+
 	env := seedInstalls(t)
 
 	for _, query := range []string{
@@ -161,6 +169,8 @@ func TestListInstallsInvalidParameters(t *testing.T) {
 }
 
 func TestGetInstall(t *testing.T) {
+	t.Parallel()
+
 	env := seedInstalls(t)
 
 	var got installResponse
@@ -196,6 +206,8 @@ func TestGetInstall(t *testing.T) {
 }
 
 func TestGetInstallNotFound(t *testing.T) {
+	t.Parallel()
+
 	env := seedInstalls(t)
 
 	wantError(t, env.getRaw("/v1/solidping/installs/"+uid(99)), http.StatusNotFound, codeNotFound)
@@ -205,6 +217,8 @@ func TestGetInstallNotFound(t *testing.T) {
 }
 
 func TestGetInstallReturnsThe90MostRecentPings(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	start := env.now
 

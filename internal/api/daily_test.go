@@ -13,6 +13,8 @@ type dailyResponse struct {
 }
 
 func TestDailyStats(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	// 11-30: 1 install. 12-01: none. 12-02: 2. 12-03: none. 12-04: 3.
@@ -55,6 +57,8 @@ func TestDailyStats(t *testing.T) {
 
 // A ping counts for the day of its date, not for the day it was received.
 func TestDailyStatsUseTheReportDay(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	env.mustPost(testProject, pingBody(uid(1), env.now.Add(-2*day)))
 
@@ -68,6 +72,8 @@ func TestDailyStatsUseTheReportDay(t *testing.T) {
 }
 
 func TestDailyStatsDaysBounds(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	env.seed(testProject, 1)
 

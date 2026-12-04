@@ -13,6 +13,8 @@ var readEndpoints = []string{
 }
 
 func TestReadEndpointsRequireTheAdminToken(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	env.seed(testProject, 1)
 
@@ -45,6 +47,8 @@ func TestReadEndpointsRequireTheAdminToken(t *testing.T) {
 }
 
 func TestReadEndpointsAreOffWithoutAnAdminToken(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t, func(opts *Options) { opts.AdminToken = "" })
 	env.seed(testProject, 1)
 
@@ -56,6 +60,8 @@ func TestReadEndpointsAreOffWithoutAnAdminToken(t *testing.T) {
 }
 
 func TestReadEndpointsUnknownProject(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	for _, path := range []string{"/v1/acme/installs", "/v1/acme/installs/" + uid(1), "/v1/acme/stats", "/v1/acme/stats/daily"} {
@@ -66,6 +72,8 @@ func TestReadEndpointsUnknownProject(t *testing.T) {
 }
 
 func TestPostPingNeedsNoToken(t *testing.T) {
+	t.Parallel()
+
 	for name, customize := range map[string]func(*Options){
 		"token configured": func(*Options) {},
 		"no token":         func(opts *Options) { opts.AdminToken = "" },

@@ -9,6 +9,8 @@ import (
 )
 
 func TestClientIP(t *testing.T) {
+	t.Parallel()
+
 	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")}
 
 	tests := []struct {
@@ -52,6 +54,8 @@ func TestClientIP(t *testing.T) {
 
 // The address behind the hash of a stored row is the one clientIP resolves.
 func TestPingUsesTheForwardedAddress(t *testing.T) {
+	t.Parallel()
+
 	const proxy, client = "10.0.0.1", "198.51.100.23"
 
 	hashOf := func(t *testing.T, env *testEnv) string {

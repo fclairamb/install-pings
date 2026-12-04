@@ -18,6 +18,8 @@ type statsResponse struct {
 }
 
 func TestStats(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	// Nested objects, a root-level string, booleans, an array, a null, and
@@ -67,6 +69,8 @@ func TestStats(t *testing.T) {
 
 // The receiver knows no field name: any shape is aggregated the same way.
 func TestStatsOfAnyShape(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 	env.seed(testProject, 1, `"plan": "free"`, `"seats": 2`, `"a": { "b": { "c": { "d": true, "date": "x", "installUid": 7 } } }`)
 
@@ -90,6 +94,8 @@ func TestStatsOfAnyShape(t *testing.T) {
 }
 
 func TestStatsPercentiles(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	// 1 to 20, sent out of order.
@@ -107,6 +113,8 @@ func TestStatsPercentiles(t *testing.T) {
 }
 
 func TestStatsKeepsThe50MostFrequentValues(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	// 60 distinct values: r00 to r09 from 2 installs each, r10 to r59 from one.
@@ -158,6 +166,8 @@ func TestStatsKeepsThe50MostFrequentValues(t *testing.T) {
 }
 
 func TestStatsCountsTheLatestPayloadOnly(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	env.now = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
@@ -184,6 +194,8 @@ func TestStatsCountsTheLatestPayloadOnly(t *testing.T) {
 }
 
 func TestStatsWithoutActiveInstall(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	const empty = `{"project":"solidping","activeWithin":"72h0m0s","installs":0,"numbers":{},"values":{}}`
@@ -211,6 +223,8 @@ func TestStatsWithoutActiveInstall(t *testing.T) {
 }
 
 func TestStatsInvalidParameters(t *testing.T) {
+	t.Parallel()
+
 	env := newTestEnv(t)
 
 	for _, query := range []string{"?activeWithin=abc", "?activeWithin=0", "?activeWithin=-72h", "?activeWithin=8761h"} {

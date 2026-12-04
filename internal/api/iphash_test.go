@@ -11,6 +11,8 @@ import (
 )
 
 func TestIPHash(t *testing.T) {
+	t.Parallel()
+
 	secret := []byte(testSecret)
 	hash := ipHash(secret, "2026-12-04", testIP)
 
@@ -41,6 +43,8 @@ func TestIPHash(t *testing.T) {
 // Whatever the outcome of a request, the raw address is neither stored nor
 // logged, and the payload is not logged.
 func TestAddressAndPayloadAreNeverLogged(t *testing.T) {
+	t.Parallel()
+
 	const (
 		proxy     = "10.0.0.1"
 		forwarded = "198.51.100.23"

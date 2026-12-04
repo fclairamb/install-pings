@@ -5,7 +5,10 @@ import (
 	"testing"
 )
 
-const testSecret = "0123456789abcdef0123456789abcdef"
+const (
+	testSecret      = "0123456789abcdef0123456789abcdef"
+	testDatabaseURL = "postgres://install_pings@db.acme.com:5432/install_pings?sslmode=require"
+)
 
 func env(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
@@ -13,15 +16,16 @@ func env(values map[string]string) func(string) string {
 
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"PINGS_PROJECTS":  "solidping, dbbat",
-		"PINGS_IP_SECRET": testSecret,
+		"PINGS_DATABASE_URL": testDatabaseURL,
+		"PINGS_PROJECTS":     "solidping, dbbat",
+		"PINGS_IP_SECRET":    testSecret,
 	}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 
-	if cfg.Listen != ":8080" || cfg.DBPath != "./install-pings.db" {
-		t.Errorf("defaults: listen %q, db %q", cfg.Listen, cfg.DBPath)
+	if cfg.Listen != ":8080" || cfg.DatabaseURL != testDatabaseURL {
+		t.Errorf("listen %q, database %q", cfg.Listen, cfg.DatabaseURL)
 	}
 
 	if len(cfg.Projects) != 2 || cfg.Projects[0] != "solidping" || cfg.Projects[1] != "dbbat" {
@@ -36,7 +40,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadAll(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
 		"PINGS_LISTEN":          "127.0.0.1:9000",
-		"PINGS_DB_PATH":         "/data/pings.db",
+		"PINGS_DATABASE_URL":    testDatabaseURL,
 		"PINGS_PROJECTS":        "solidping",
 		"PINGS_IP_SECRET":       testSecret,
 		"PINGS_TRUSTED_PROXIES": "10.0.0.0/8, fd00::/8",
@@ -46,7 +50,7 @@ func TestLoadAll(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	if cfg.Listen != "127.0.0.1:9000" || cfg.DBPath != "/data/pings.db" || cfg.AdminToken != "admin-"+testSecret {
+	if cfg.Listen != "127.0.0.1:9000" || cfg.DatabaseURL != testDatabaseURL || cfg.AdminToken != "admin-"+testSecret {
 		t.Errorf("unexpected config: %+v", cfg)
 	}
 
@@ -57,8 +61,9 @@ func TestLoadAll(t *testing.T) {
 
 func TestLoadErrorsNameTheVariable(t *testing.T) {
 	valid := map[string]string{
-		"PINGS_PROJECTS":  "solidping",
-		"PINGS_IP_SECRET": testSecret,
+		"PINGS_DATABASE_URL": testDatabaseURL,
+		"PINGS_PROJECTS":     "solidping",
+		"PINGS_IP_SECRET":    testSecret,
 	}
 
 	tests := []struct {
@@ -67,6 +72,7 @@ func TestLoadErrorsNameTheVariable(t *testing.T) {
 		value    string
 		variable string
 	}{
+		{"missing database url", "PINGS_DATABASE_URL", "", "PINGS_DATABASE_URL"},
 		{"missing projects", "PINGS_PROJECTS", "", "PINGS_PROJECTS"},
 		{"invalid project name", "PINGS_PROJECTS", "solidping,Bad_Name", "PINGS_PROJECTS"},
 		{"empty project name", "PINGS_PROJECTS", "solidping,", "PINGS_PROJECTS"},
