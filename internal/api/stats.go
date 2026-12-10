@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -16,7 +18,15 @@ const (
 
 	defaultDailyDays = 90
 	maxDailyDays     = 730
+
+	// goneAfterDays is how long an install must stay silent to count as gone.
+	goneAfterDays = 7
+
+	maxPathDepth = 6
 )
+
+// pathSegment is one key of a dotted path in the by parameter.
+var pathSegment = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type statsBody struct {
 	Project      string                    `json:"project"`
@@ -38,9 +48,15 @@ type numberStats struct {
 	P90      float64 `json:"p90"`
 }
 
+// dailyBody is one day. Installs = New + Returning. Gone is set only for the
+// days at least goneAfter ago: the installs whose latest ping is that day.
 type dailyBody struct {
-	Day      string `json:"day"`
-	Installs int    `json:"installs"`
+	Day       string         `json:"day"`
+	Installs  int            `json:"installs"`
+	New       int            `json:"new"`
+	Returning int            `json:"returning"`
+	Gone      *int           `json:"gone,omitempty"`
+	Values    map[string]int `json:"values,omitempty"`
 }
 
 func (s *server) getStats(w http.ResponseWriter, r *http.Request, project string) {
@@ -87,22 +103,77 @@ func (s *server) getDailyStats(w http.ResponseWriter, r *http.Request, project s
 		return
 	}
 
-	first := s.now().UTC().AddDate(0, 0, 1-days)
+	path, err := pathParam(r, "by")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, codeValidation, "Validation error", err.Error())
 
-	counts, err := s.store.DailyInstalls(r.Context(), project, first.Format(dayFormat))
+		return
+	}
+
+	today := s.now().UTC()
+	first := today.AddDate(0, 0, 1-days)
+	lastGoneDay := today.AddDate(0, 0, -goneAfterDays).Format(dayFormat)
+
+	activity, err := s.store.DailyActivity(r.Context(), project, first.Format(dayFormat))
 	if err != nil {
 		s.internalError(w, "daily stats", err)
 
 		return
 	}
 
+	var values map[string]map[string]int
+
+	if path != nil {
+		if values, err = s.store.DailyValues(r.Context(), project, first.Format(dayFormat), path); err != nil {
+			s.internalError(w, "daily stats", err)
+
+			return
+		}
+	}
+
 	data := make([]dailyBody, days)
 	for i := range data {
 		day := first.AddDate(0, 0, i).Format(dayFormat)
-		data[i] = dailyBody{Day: day, Installs: counts[day]}
+		counts := activity[day]
+		data[i] = dailyBody{
+			Day: day, Installs: counts.Installs, New: counts.New, Returning: counts.Installs - counts.New,
+		}
+
+		if day <= lastGoneDay {
+			gone := counts.Last
+			data[i].Gone = &gone
+		}
+
+		if path != nil {
+			data[i].Values = mostFrequent(values[day])
+			if data[i].Values == nil {
+				data[i].Values = map[string]int{}
+			}
+		}
 	}
 
 	writeJSON(w, http.StatusOK, listBody[dailyBody]{Data: data})
+}
+
+// pathParam reads a dotted payload path (context.runtime), nil when absent.
+func pathParam(r *http.Request, name string) ([]string, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return nil, nil
+	}
+
+	segments := strings.Split(raw, ".")
+	if len(segments) > maxPathDepth {
+		return nil, fmt.Errorf("%s must be a dotted path of %d keys at most", name, maxPathDepth)
+	}
+
+	for _, segment := range segments {
+		if !pathSegment.MatchString(segment) {
+			return nil, fmt.Errorf("%s must be a dotted path of letters, digits, _ and -", name)
+		}
+	}
+
+	return segments, nil
 }
 
 // aggregate flattens each payload into dotted paths and aggregates them by
