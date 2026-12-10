@@ -40,7 +40,7 @@ whatever fields the installs sent.
 | `GET /v1/{project}/installs` | admin token | Latest ping of each install |
 | `GET /v1/{project}/installs/{uid}` | admin token | One install and its history |
 | `GET /v1/{project}/stats` | admin token | Aggregated view of the active installs |
-| `GET /v1/{project}/stats/daily` | admin token | Number of installs seen per day |
+| `GET /v1/{project}/stats/daily` | admin token | Installs per day: new, returning, gone, and optionally by the value of one field |
 | `GET /healthz` | public | Liveness |
 
 ## A ping
@@ -127,6 +127,9 @@ curl -H "$AUTH" "$URL/v1/solidping/stats?activeWithin=72h"
 # Installs per day, oldest first
 curl -H "$AUTH" "$URL/v1/solidping/stats/daily?days=90"
 
+# The same, with the installs of each day counted by version
+curl -H "$AUTH" "$URL/v1/solidping/stats/daily?days=30&by=version"
+
 # Liveness (public)
 curl -i "$URL/healthz"
 ```
@@ -141,6 +144,17 @@ An install is active when its latest ping was received within `activeWithin`
 - a string or a boolean goes to `values`, as a count of installs per value. A path
   keeps its 50 most frequent values, the rest is summed under `(other)`;
 - arrays, `null` and the envelope fields are ignored.
+
+`stats/daily` gives one entry per day, oldest first:
+
+- `installs`: the installs that sent a ping that day, split into `new` (their
+  first ping ever) and `returning`;
+- `gone`: the installs whose latest ping is that day. It is only given for the
+  days at least 7 days old, since a more recent silence may not last;
+- `values`, with `by=<dotted path>` (`version`, `context.runtime`): the installs
+  of that day by the value at that path. Strings, numbers and booleans are
+  counted, objects and arrays are not; a day keeps its 50 most frequent values,
+  the rest is summed under `(other)`.
 
 ## Configuration
 

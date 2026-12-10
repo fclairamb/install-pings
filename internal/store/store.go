@@ -314,37 +314,97 @@ func (s *Store) InstallHistory(ctx context.Context, project, installUID string, 
 	return history, nil
 }
 
-// DailyInstalls returns the number of installs of the project per day, from
-// fromDay (YYYY-MM-DD) on. Days without a ping are absent.
-func (s *Store) DailyInstalls(ctx context.Context, project, fromDay string) (map[string]int, error) {
+// Day is the activity of the installs of a project on one day.
+type Day struct {
+	// Installs sent a ping that day.
+	Installs int
+	// New sent their first ping ever that day.
+	New int
+	// Last sent their latest ping that day and none since.
+	Last int
+}
+
+// DailyActivity returns the activity of the installs of the project per day,
+// from fromDay (YYYY-MM-DD) on. Days without a ping are absent.
+func (s *Store) DailyActivity(ctx context.Context, project, fromDay string) (map[string]Day, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT to_char(day, '`+dayFormat+`'), count(*) FROM pings
-		  WHERE project = $1 AND day >= $2 GROUP BY day`,
+		`WITH spans AS (
+		   SELECT install_uid, min(day) AS first_day, max(day) AS last_day
+		     FROM pings WHERE project = $1 GROUP BY install_uid
+		 )
+		 SELECT to_char(p.day, '`+dayFormat+`'), count(*),
+		        count(*) FILTER (WHERE p.day = spans.first_day),
+		        count(*) FILTER (WHERE p.day = spans.last_day)
+		   FROM pings p JOIN spans USING (install_uid)
+		  WHERE p.project = $1 AND p.day >= $2
+		  GROUP BY p.day`,
 		project, fromDay)
 	if err != nil {
-		return nil, fmt.Errorf("daily installs: %w", err)
+		return nil, fmt.Errorf("daily activity: %w", err)
 	}
 
 	defer func() { _ = rows.Close() }()
 
-	counts := map[string]int{}
+	days := map[string]Day{}
 
 	for rows.Next() {
 		var (
-			day   string
-			count int
+			day      string
+			activity Day
 		)
 
-		if err := rows.Scan(&day, &count); err != nil {
-			return nil, fmt.Errorf("daily installs: %w", err)
+		if err := rows.Scan(&day, &activity.Installs, &activity.New, &activity.Last); err != nil {
+			return nil, fmt.Errorf("daily activity: %w", err)
 		}
 
-		counts[day] = count
+		days[day] = activity
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("daily installs: %w", err)
+		return nil, fmt.Errorf("daily activity: %w", err)
 	}
 
-	return counts, nil
+	return days, nil
+}
+
+// DailyValues counts, per day from fromDay on, the installs by the value at
+// path in their payload. Only strings, numbers and booleans are counted, as
+// their JSON text without quotes.
+func (s *Store) DailyValues(ctx context.Context, project, fromDay string, path []string) (map[string]map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT to_char(day, '`+dayFormat+`'), payload #>> $3, count(*) FROM pings
+		  WHERE project = $1 AND day >= $2
+		    AND jsonb_typeof(payload #> $3) IN ('string', 'number', 'boolean')
+		  GROUP BY 1, 2`,
+		project, fromDay, path)
+	if err != nil {
+		return nil, fmt.Errorf("daily values: %w", err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	values := map[string]map[string]int{}
+
+	for rows.Next() {
+		var (
+			day, value string
+			count      int
+		)
+
+		if err := rows.Scan(&day, &value, &count); err != nil {
+			return nil, fmt.Errorf("daily values: %w", err)
+		}
+
+		if values[day] == nil {
+			values[day] = map[string]int{}
+		}
+
+		values[day][value] = count
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("daily values: %w", err)
+	}
+
+	return values, nil
 }
