@@ -1,5 +1,5 @@
 # The Go version is the one of go.mod: with another one the build fails.
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build
 
 ARG TARGETOS
 ARG TARGETARCH
